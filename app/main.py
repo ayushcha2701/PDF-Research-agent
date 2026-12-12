@@ -1,10 +1,11 @@
 from app.core.llm_client import LLMClient
-
+from app.agents.research_agent import ResearchAgent
 def main():
-    client  = LLMClient()
+    client = LLMClient()
+    agent  = ResearchAgent(client)
     user_input = input("\n You: ")
     try: 
-        response = client.chat([{"role" : "user", "content" : user_input}])
+        response = agent.run(user_input)
     except RuntimeError as error:
         print(f"Application error: {error}")
         return
