@@ -16,7 +16,7 @@ class LLMClient:
 
     def __init__(self):
       
-         self.client = OpenAI(
+      self.client = OpenAI(
             base_url  = settings.llm_base_url,
             timeout =settings.llm_timeout,
             api_key= settings.api_key
