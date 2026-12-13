@@ -1,3 +1,4 @@
+from app.mcp_server.server import SEARCH_DOCUMENTS_TOOL
 
 RESEARCH_SYSTEM_PROMPT =f"""
         
@@ -24,4 +25,4 @@ RESEARCH_SYSTEM_PROMPT =f"""
         Do not disclose unauthorized information.
         Clear, structured, professional responses.
         If no doument eixst just return no document exist
-   """
+   """ 
