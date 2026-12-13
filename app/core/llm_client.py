@@ -21,29 +21,45 @@ class LLMClient:
             timeout =settings.llm_timeout,
             api_key= settings.api_key
         )
-    
+
+    def _safe_call(self, func, **kwargs):
+        try:
+            return func(**kwargs)
+        except APITimeoutError as error:
+            raise RuntimeError("LLM request timed out") from error
+        except APIConnectionError as error:
+            raise RuntimeError("Unable to connect to the LLM server") from error
+        except NotFoundError as error:
+            raise RuntimeError("Requested model or resource not found") from error
+        except RateLimitError as error:
+            raise RuntimeError("API rate limit exceeded") from error
+        except AuthenticationError as error:
+            raise RuntimeError("Invalid API credentials") from error
          
 
     def chat(self, messages: list) -> ChatCompletion:
-       try:
-          response = self.client.chat.completions.create(
-            model = settings.llm_model,
-            messages = messages,
+         return self._safe_call(
+                  self.client.chat.completions.create,
+                  model = settings.llm_model,
+                  messages = messages,
+                  temperature = settings.llm_temperature,
+              )
 
-            temperature = settings.llm_temperature
-          )
+          
 
-          return response
-       
-       except APITimeoutError as error:
-          raise RuntimeError("LLM request timed out") from error
-       except APIConnectionError as error: 
-          raise RuntimeError("Unable to connect to the LLM server") from error
-       except NotFoundError as error:
-         raise RuntimeError("Requested model or resource not found") from error
-       except RateLimitError as error:
-           raise RuntimeError("API rate limit exceeded") from error
-       except AuthenticationError as error:
-           raise RuntimeError("Invalid API credentials") from error
+
+    def create_embedding(self, content) -> list[float]:
+      embedd = self._safe_call(
+                                   self.client.embeddings.create,
+                                   model = settings.embedding_model,
+                                   input = content,
+                              )
+      return embedd.data[0].embedding
+
+
+    
+    
+
+
 
 
