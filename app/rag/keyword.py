@@ -1,8 +1,8 @@
 """BM25 keyword scoring: rank texts by how well their exact words match a query."""
 
-import math  # math.log for the IDF (rarity) formula
-import re  # regular expressions, used to split text into clean words
-from collections import Counter  # counts items: Counter(["a", "b", "a"]) -> {"a": 2, "b": 1}
+import math
+import re
+from collections import Counter
 
 
 def tokenize(text: str) -> list[str]:
@@ -21,20 +21,25 @@ class BM25:
     """
 
     def __init__(self, texts: list[str], k1: float = 1.5, b: float = 0.75):
-        self.k1 = k1  # how fast repeated words stop adding score
-        self.b = b  # how strongly long texts are penalised (0 = never, 1 = fully)
+        self.k1 = k1
+        self.b = b
 
-        # Every text as a list of words.
-        self.docs = [tokenize(text) for text in texts]
+        self.docs = []
+        for text in texts:
+            words = tokenize(text)
+            self.docs.append(words)
 
-        # Total number of texts.
         self.N = len(self.docs)
 
-        # Average number of words per text (0 if there are no texts).
-        self.avg_len = sum(len(doc) for doc in self.docs) / self.N if self.N else 0.0
+        total_words = 0
+        for doc in self.docs:
+            total_words += len(doc)
 
-        # For each word: how many TEXTS contain it (not how many times in total).
-        # set(doc) removes repeats, so a text saying "injection" 3 times counts once.
+        if self.N > 0:
+            self.avg_len = total_words / self.N
+        else:
+            self.avg_len = 0.0
+
         self.doc_freq = Counter()
         for doc in self.docs:
             self.doc_freq.update(set(doc))
@@ -50,18 +55,16 @@ class BM25:
         if not doc:
             return 0.0
 
-        counts = Counter(doc)  # how many times each word appears in this text
+        counts = Counter(doc)
         doc_len = len(doc)
 
-        # ~1 for an average-length text, >1 for long texts (penalty), <1 for short ones.
         length_norm = 1 - self.b + self.b * doc_len / self.avg_len
 
         total = 0.0
         for word in tokenize(query):
             f = counts[word]
             if f == 0:
-                continue  # word not in this text, adds nothing
-            # rarity x repeat score (repeats help, but with diminishing returns)
+                continue
             total += self.idf(word) * (f * (self.k1 + 1)) / (f + self.k1 * length_norm)
 
         return total
