@@ -1,5 +1,6 @@
 from app.core.llm_client import LLMClient
 from app.rag.similarity import cosine_similarity
+from app.rag.keyword import BM25
 
 
 def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
@@ -33,25 +34,92 @@ def semantic_search(query: str, index: list[dict], client: LLMClient, top_k: int
     return result[:top_k]
 
 
+def keyword_search(query: str, index: list[dict], bm25: BM25, top_k : int = 5) -> list[dict]:
+
+    result= []
+
+    for item in index:
+
+        score = bm25.score(query, item["text"])
+        result.append({**item, "score" : score})
+
+    result.sort(
+        key = lambda item:
+        item["score"],
+        reverse = True
+    )
+
+    return result[:top_k]
+
+
+def hybrid_search(query: str, index: list[dict], client : LLMClient, 
+                  bm25: BM25, top_k: int =5, k: int = 60):
+
+    smeantic = semantic_search(query, index, client, top_k*2)
+    keyword = keyword_search(query, index, bm25, top_k*2)
+
+    rrf_scores = {}
+    chunks= {}
+    rank=1
+    for items in smeantic:
+        chunks_id = items["chunk_id"]
+        rrf_scores[chunks_id] = rrf_scores.get(chunks_id,0)+1/(k+rank)
+        rank+=1
+        chunks[chunks_id] = items
+
+    rank =1
+    for items in keyword:
+            chunks_id = items["chunk_id"]
+            rrf_scores[chunks_id] = rrf_scores.get(chunks_id,0)+1/(k+rank)
+            rank+=1
+            chunks[chunks_id] = items
+
+    result =[]
+
+    for chunk_id, score in rrf_scores.items():
+        result.append({**chunks[chunk_id], "score": score})
+
+    result.sort(key = lambda item:
+                item["score"],
+                reverse = True)
+
+    return result[:top_k]
+
+
 if __name__ == "__main__":
+
     from app.rag.loader import load_documents
     from app.rag.chunker import create_chunk
 
     client = LLMClient()
-
     document = load_documents()
     all_chunk = []
-
-    for source, pages in document.items():
-        for page in pages:
-            all_chunk.extend(create_chunk(page["text"], page["page"], source))
+    for source, items in document.items():
+         for item in items:
+              all_chunk.extend (create_chunk(item["text"], item["page"], source ))
 
     index = build_index(all_chunk, client)
 
-    result = semantic_search("What is dependency injection?", index, client)
+    bm25 = BM25([chunk["text"] for chunk in all_chunk])
 
-    for r in result:
-        print(f"chunk_id=  {r["chunk_id"]}   score: {r["score"]}")
+    query = "What is dependency injection?"
+
+    semantic = semantic_search(query, index, client)
+    keyword = keyword_search(query, index, bm25)
+    hybrid = hybrid_search(query, index,client,bm25)
+
+    print("----------Semantic Search-----------")
+    for item in semantic:
+        print(f"{item["chunk_id"]} : {item["score"]}")
+    print("----------Keyword Search------------")
+    for item in keyword:
+            print(f"{item["chunk_id"]} : {item["score"]}")
+    print("----------Hybrid Search-------------")
+    for item in hybrid:
+            print(f"{item["chunk_id"]} : {item["score"]}")
+
+
+
 
 
     
