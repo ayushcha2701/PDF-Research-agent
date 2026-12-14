@@ -29,14 +29,14 @@ class BM25:
             words = tokenize(text)
             self.docs.append(words)
 
-        self.N = len(self.docs)
+        self.nums_of_chunks = len(self.docs)
 
         total_words = 0
         for doc in self.docs:
             total_words += len(doc)
 
-        if self.N > 0:
-            self.avg_len = total_words / self.N
+        if self.nums_of_chunks > 0:
+            self.avg_len = total_words / self.nums_of_chunks
         else:
             self.avg_len = 0.0
 
@@ -44,14 +44,15 @@ class BM25:
         for doc in self.docs:
             self.doc_freq.update(set(doc))
 
+    ##get the importance of words, whether it is common or rare 
     def idf(self, word: str) -> float:
         """Rarity weight: rare words score high, common words score near 0."""
         n = self.doc_freq.get(word, 0)
-        return math.log((self.N - n + 0.5) / (n + 0.5) + 1)
+        return math.log((self.nums_of_chunks - n + 0.5) / (n + 0.5) + 1)
 
-    def score(self, query: str, doc_index: int) -> float:
-        """BM25 score of one text (by position) for the query. Higher = better match."""
-        doc = self.docs[doc_index]
+    def score(self, query: str,text: str) -> float:
+        """BM25 score of one chunk's text for the query. Higher = better match."""
+        doc = tokenize(text)
         if not doc:
             return 0.0
 
@@ -80,5 +81,5 @@ if __name__ == "__main__":
 
     bm25 = BM25(texts)
     print(f"Query: {query}\n")
-    for i, text in enumerate(texts):
-        print(f"{bm25.score(query, i):>6.3f}  {text}")
+    for text in texts:
+        print(f"{bm25.score(query, text):>6.3f}  {text}")
