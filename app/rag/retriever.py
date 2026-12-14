@@ -3,6 +3,13 @@ from app.rag.similarity import cosine_similarity
 from app.rag.keyword import BM25
 from app.rag.loader import load_documents
 from app.rag.chunker import create_chunk
+from pathlib import Path
+from pypdf import PdfReader
+import json
+
+
+folder_path = Path("app/data/index.json")
+
 
 def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
 
@@ -88,16 +95,24 @@ def hybrid_search(query: str, index: list[dict], client : LLMClient,
 
 
 def build_search_engine(client: LLMClient) -> tuple[list[dict], BM25]:
- 
-    document = load_documents()
-    all_chunk = []
-    for source, items in document.items():
-       for item in items:
-            all_chunk.extend (create_chunk(item["text"], item["page"], source ))
+
+    if folder_path.exists():
+        with open(folder_path, "r", encoding="utf-8") as file:
+           index = json.load(file)
+
+    else: 
+        document = load_documents()
+        all_chunk = []
+        for source, items in document.items():
+           for item in items:
+               all_chunk.extend (create_chunk(item["text"], item["page"], source ))
      
-    index = build_index(all_chunk, client)
+        index = build_index(all_chunk, client)
+        folder_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(folder_path, "w", encoding="utf-8") as file:
+            json.dump(index, file)
      
-    bm25 = BM25([chunk["text"] for chunk in all_chunk])
+    bm25 = BM25([item["text"] for item in index])   
 
     return index, bm25
 
