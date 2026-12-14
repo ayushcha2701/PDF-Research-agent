@@ -1,7 +1,8 @@
 from app.core.llm_client import LLMClient
 from app.rag.similarity import cosine_similarity
 from app.rag.keyword import BM25
-
+from app.rag.loader import load_documents
+from app.rag.chunker import create_chunk
 
 def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
 
@@ -86,24 +87,27 @@ def hybrid_search(query: str, index: list[dict], client : LLMClient,
     return result[:top_k]
 
 
-if __name__ == "__main__":
-
-    from app.rag.loader import load_documents
-    from app.rag.chunker import create_chunk
-
-    client = LLMClient()
+def build_search_engine(client: LLMClient) -> tuple[list[dict], BM25]:
+ 
     document = load_documents()
     all_chunk = []
     for source, items in document.items():
-         for item in items:
-              all_chunk.extend (create_chunk(item["text"], item["page"], source ))
-
+       for item in items:
+            all_chunk.extend (create_chunk(item["text"], item["page"], source ))
+     
     index = build_index(all_chunk, client)
-
+     
     bm25 = BM25([chunk["text"] for chunk in all_chunk])
 
-    query = "What is dependency injection?"
+    return index, bm25
 
+
+
+if __name__ == "__main__":
+
+    client = LLMClient()
+    query = "What is dependency injection?"
+    index, bm25 = build_search_engine(client)
     semantic = semantic_search(query, index, client)
     keyword = keyword_search(query, index, bm25)
     hybrid = hybrid_search(query, index,client,bm25)
