@@ -12,6 +12,7 @@ from openai import APITimeoutError
 from openai import AuthenticationError
 from openai import NotFoundError
 from openai import RateLimitError
+from openai import OpenAIError
 class LLMClient:
 
     def __init__(self):
@@ -21,6 +22,13 @@ class LLMClient:
             timeout =settings.llm_timeout,
             api_key= settings.api_key
         )
+      
+      self.embedding_client = OpenAI(
+        base_url=settings.embedding_base_url,
+        api_key="ollama",
+        timeout=settings.llm_timeout,
+      )
+      
 
     def _safe_call(self, func, **kwargs):
         try:
@@ -35,22 +43,26 @@ class LLMClient:
             raise RuntimeError("API rate limit exceeded") from error
         except AuthenticationError as error:
             raise RuntimeError("Invalid API credentials") from error
+        except OpenAIError as error:
+            raise RuntimeError("Service Unavailable") from error
          
 
-    def chat(self, messages: list) -> ChatCompletion:
+    def chat(self, messages: list, tools: list | None = None) -> ChatCompletion:
          return self._safe_call(
                   self.client.chat.completions.create,
                   model = settings.llm_model,
                   messages = messages,
                   temperature = settings.llm_temperature,
+                  tools=tools,
               )
 
           
 
 
     def create_embedding(self, content) -> list[float]:
+
       embedd = self._safe_call(
-                                   self.client.embeddings.create,
+                                   self.embedding_client.embeddings.create,
                                    model = settings.embedding_model,
                                    input = content,
                               )

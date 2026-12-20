@@ -1,25 +1,33 @@
-SEARCH_DOCUMENTS_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "search_documents",
-        "description": (
-            "Search the user's uploaded PDF documents and return matching passages. "
-            "Use this when the question is about the content of those documents."
-        ),
+from mcp.server.fastmcp import FastMCP  
+from app.core.llm_client import LLMClient
+from app.rag.retriever import build_search_engine, hybrid_search
 
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Words or a question to search for in the documents",
-                }
-            },
-            "required": ["query"],
-        },
-    },
-}
+mcp = FastMCP("research-tool")
+client  = LLMClient()
+index, bm25 = build_search_engine(client)
 
-def search_documents() -> str:
-    """Return passages from the documents that match the query."""
-    raise NotImplementedError("Search is built in Brick 13")
+@mcp.tool()
+def search_documents(query: str) -> str:
+
+    """Search the user's PDF documents and return the most relevant passages,
+    each labelled with its source file and page number."""
+
+    result = hybrid_search(query, index, client, bm25)
+
+    if not result:
+        return "No matching passages found."
+
+    excerpts= ""
+    
+    for r in result:
+           excerpts += f"[{r['source']}, p. {r['page']}]\n{r['text']}\n\n"
+
+
+    return excerpts
+
+import sys
+if __name__ == "__main__":
+
+    print("Starting MCP server..", file=sys.stderr) 
+    mcp.run()
+
