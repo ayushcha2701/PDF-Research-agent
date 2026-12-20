@@ -5,11 +5,12 @@ from app.rag.loader import load_documents
 from app.rag.chunker import create_chunk
 from pathlib import Path
 from pypdf import PdfReader
+from app.rag.vector_store import VectorStore
 import json
 
 
 folder_path = Path("app/data/index.json")
-
+vector_store = None
 
 def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
 
@@ -28,18 +29,9 @@ def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
 
 def semantic_search(query: str, index: list[dict], client: LLMClient, top_k: int=5):
 
-    result = []
     query_embedding = client.create_embedding("search_query: " +query)
-    for item in index:
-
-        score =  cosine_similarity(query_embedding, item["embedding"])
-        result.append({**item, "score" : score})
-
-    result.sort(key= lambda item :
-                item["score"],
-                reverse = True)
-
-    return result[:top_k]
+    return vector_store.search(query_embedding, top_k)
+    
 
 
 def keyword_search(query: str, index: list[dict], bm25: BM25, top_k : int = 5) -> list[dict]:
@@ -111,7 +103,8 @@ def build_search_engine(client: LLMClient) -> tuple[list[dict], BM25]:
         folder_path.parent.mkdir(parents=True, exist_ok=True)
         with open(folder_path, "w", encoding="utf-8") as file:
             json.dump(index, file)
-     
+    global vector_store
+    vector_store = VectorStore(index, str(folder_path.parent/ "qdrant")) 
     bm25 = BM25([item["text"] for item in index])   
 
     return index, bm25

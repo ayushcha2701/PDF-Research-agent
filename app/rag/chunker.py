@@ -1,4 +1,4 @@
-def create_chunk(text, page, source, chunk_size =200, overlap =50):
+def create_chunk(text, page, source, chunk_size =120, overlap =30):
 
     if overlap >= chunk_size:
         raise ValueError("overlap must be smaller than chunk_size")
