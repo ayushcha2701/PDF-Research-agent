@@ -24,7 +24,7 @@ class ResearchAgent:
         self.mcp_client = mcp_client
 
 
-    async def run(self, user_msg: str) -> tuple[ChatCompletion, list[dict]]:
+    async def run(self, user_msg: str) -> tuple[ChatCompletion, list[str]]:
 
         mcp_tool = await self.mcp_client.discover_tools()
         tools = []
