@@ -1,0 +1,41 @@
+import json
+
+from app.core.llm_client import LLMClient
+from app.rag.retriever import build_search_engine, semantic_search, keyword_search, hybrid_search
+
+TOP_K = 5
+
+
+def find_rank(results, expected_pages):
+    """Position (1 = first) of the first result from a correct page, or None."""
+    for rank, r in enumerate(results, start=1):
+        if r["page"] in expected_pages:
+            return rank
+    return None
+
+
+def main():
+    with open("app/eval/questions.json", encoding="utf-8") as file:
+        questions = json.load(file)
+    questions = [q for q in questions if q["pages"]]
+
+    client = LLMClient()
+    index, bm25 = build_search_engine(client)
+
+    methods = {
+        "embeddings": lambda q: semantic_search(q, index, client, TOP_K),
+        "bm25":       lambda q: keyword_search(q, index, bm25, TOP_K),
+        "hybrid":     lambda q: hybrid_search(q, index, client, bm25, TOP_K),
+    }
+
+    print(f"{len(questions)} questions")
+    for name, search in methods.items():
+        ranks = [find_rank(search(item["question"]), item["pages"]) for item in questions]
+        hit1 = sum(rank == 1 for rank in ranks)
+        hit5 = sum(rank is not None for rank in ranks)
+        mrr = sum(1 / rank for rank in ranks if rank) / len(ranks)
+        print(f"{name:11} hit@1: {hit1}/{len(ranks)}   hit@5: {hit5}/{len(ranks)}   MRR: {mrr:.2f}")
+
+
+if __name__ == "__main__":
+    main()
