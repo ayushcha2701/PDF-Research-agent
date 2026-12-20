@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     llm_base_url: str
     llm_temperature: float = 0.1
     llm_timeout: int
+    embedding_base_url: str
     max_agent_steps: int
     api_key: str
     embedding_model: str

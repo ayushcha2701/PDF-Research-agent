@@ -33,5 +33,8 @@ class MCPClient:
 
     async def execute_tool(self, tool_name: str, arguments: dict) -> str:
             result = await self.session.call_tool(tool_name, arguments)
-            return result.content[0].text
+            if result.isError:
+                raise  RuntimeError(result.content[0].text)
+            else: 
+                return result.content[0].text
     
