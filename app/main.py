@@ -1,5 +1,4 @@
 import asyncio
-import re
 
 from app.core.llm_client import LLMClient
 from app.agents.research_agent import ResearchAgent
@@ -18,7 +17,7 @@ async def main():
          if user_input.strip().lower() in ("exit", "quit"):
                break
          try: 
-            response, results = await agent.run(user_input)
+            response, _ = await agent.run(user_input)
          except RuntimeError as error:
             print(f"Application error: {error}")
             continue
@@ -29,14 +28,6 @@ async def main():
 
          if answer:
             print("AI: ", answer)
-            if not answer.startswith("I couldn't find enough evidence"):
-               labels = []
-               for text in results:
-                  labels += re.findall(r"^\[(.+?, p\. \d+)\]", text, re.MULTILINE)
-               if labels:
-                  print("\nSources:")
-                  for label in dict.fromkeys(labels):
-                     print(f"  - {label}")
          else:
             print("No response from AI")
          
