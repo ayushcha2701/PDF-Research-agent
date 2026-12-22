@@ -1,7 +1,7 @@
 import asyncio
 import sys
 from contextlib import AsyncExitStack
-
+from langfuse import observe
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -31,6 +31,7 @@ class MCPClient:
             response = await self.session.list_tools()
             return response.tools
 
+    @observe(name="mcp-tool")
     async def execute_tool(self, tool_name: str, arguments: dict) -> str:
             result = await self.session.call_tool(tool_name, arguments)
             if result.isError:

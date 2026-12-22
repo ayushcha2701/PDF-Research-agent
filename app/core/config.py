@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
+import os
 class Settings(BaseSettings):
 
     app_name:str 
@@ -17,8 +17,14 @@ class Settings(BaseSettings):
         env_file = ".env",
         env_file_encoding="utf-8"
     )
+    langfuse_public_key: str
+    langfuse_secret_key: str
+    langfuse_base_url: str
 
 
 settings = Settings()
+os.environ["LANGFUSE_PUBLIC_KEY"] = settings.langfuse_public_key
+os.environ["LANGFUSE_SECRET_KEY"] = settings.langfuse_secret_key
+os.environ["LANGFUSE_BASE_URL"] = settings.langfuse_base_url
 
 
