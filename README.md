@@ -1,5 +1,7 @@
 # PDF Research Copilot
 
+[![tests](https://github.com/ayushcha2701/PDF-Research-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/ayushcha2701/PDF-Research-agent/actions/workflows/tests.yml)
+
 Ask questions about your PDFs and get answers with page citations. An LLM agent decides when to search, calls a search tool over MCP, and answers only from what it found.
 
 Built as a hands-on project to learn the parts of a production LLM application: retrieval, tool use, evaluation, an API and tracing. It is a working prototype, not a production system (see [Known limits](#known-limits)).
@@ -24,15 +26,19 @@ Built as a hands-on project to learn the parts of a production LLM application: 
                          │  ├ semantic: Qdrant (vectors from Ollama)
                          │  └ keyword: BM25 (hand-written)
                          │ merged with RRF     │
+                         │ top 20 re-scored by │
+                         │ a cross-encoder     │
                          └─────────────────────┘
 
  Every question is traced in Langfuse (agent run, each LLM call, each tool call).
 ```
 
-- **Retrieval:** PDFs are split into 120-word chunks (30-word overlap). Each chunk is embedded locally with `nomic-embed-text` (Ollama) and stored in Qdrant. Search combines vector search and BM25 keyword search with Reciprocal Rank Fusion.
+- **Retrieval:** PDFs are split into 120-word chunks (30-word overlap). Each chunk is embedded locally with `nomic-embed-text` (Ollama) and stored in Qdrant. Search combines vector search and BM25 keyword search with Reciprocal Rank Fusion, then a small cross-encoder reranker (`Xenova/ms-marco-MiniLM-L-6-v2`, run locally with `fastembed`) re-scores the top 20 and keeps the best 5.
 - **Agent:** the model gets one tool, `search_documents`, and decides whether and how often to call it. The loop stops after `MAX_AGENT_STEPS`. Conversation history (last 10 turns) is kept per user.
 - **MCP:** the search tool runs as a separate MCP server process; the agent talks to it through an MCP client.
 - **Answers:** the system prompt requires citations in the form `[file.pdf, p. 7]` and an explicit "couldn't find enough evidence" reply when the excerpts don't answer the question.
+- **Citation check:** code (not the model) compares every citation in an answer with the passages the search tool actually returned. The API reports any other citation in `unsupported_citations`, and the UI shows a warning.
+- **Async chat call:** the chat model is called with an async client, so one slow model response does not block other requests.
 
 ## Setup
 
@@ -42,6 +48,8 @@ Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), [Ollama](https://o
 uv sync
 ollama pull nomic-embed-text
 ```
+
+The reranker model (about 80 MB) downloads the first time a search runs. Set `RERANK_CANDIDATES=0` to turn reranking off, or `RERANK_MODEL` to use another model supported by `fastembed`.
 
 Put your PDFs in `app/documents/` (this folder is git-ignored). Create a `.env` file in the project root:
 
@@ -58,7 +66,7 @@ Put your PDFs in `app/documents/` (this folder is git-ignored). Create a `.env` 
 | `EMBEDDING_MODEL` | embedding model | `nomic-embed-text` |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | tracing (all three are currently required) | |
 
-The first start embeds every chunk (a few minutes on a laptop) and saves `app/data/index.json` and a local Qdrant folder `app/data/qdrant`. **If you change the chunker settings, delete both and restart**, or the old index is reused.
+The first start embeds every chunk (a few minutes on a laptop) and saves `app/data/index.json` and a local Qdrant folder `app/data/qdrant`. **If you change the chunker settings or add, remove or replace a PDF, delete both and restart**, or the old index is reused. To keep several document sets apart, point `DOCUMENTS_DIR` and `DATA_DIR` (optional settings, default `app/documents` and `app/data`; `RERANK_MODEL` and `RERANK_CANDIDATES` are optional too) at other folders.
 
 ## Run
 
@@ -78,9 +86,21 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 Only one process can open the local Qdrant folder at a time, so don't run the API, the terminal chat and the evals together.
 
+### Chat UI
+
+A small Streamlit chat screen that sends each question to the API. Start the API first (above, or the Docker container), then in a second terminal:
+
+```bash
+uv run streamlit run ui.py
+```
+
+![Chat UI answering a question with a page citation](docs/ui.png)
+
+The UI shows a readable error if the API is not running or returns an error. The conversation history is kept by the API, not by the browser.
+
 ### Docker
 
-The image contains only the code and its dependencies. Secrets, PDFs and the saved index are mounted when the container starts, so nothing private is baked in (`.dockerignore` excludes `.env`, `app/data` and `app/documents`).
+The image contains the code, its dependencies and the reranker model (so containers need no internet to start). Secrets, PDFs and the saved index are mounted when the container starts, so nothing private is baked in (`.dockerignore` excludes `.env`, `app/data`, `app/documents` and the public eval folders).
 
 ```bash
 docker build -t pdf-research-copilot .
@@ -105,9 +125,59 @@ The `-e` value overrides the one in the mounted `.env`. The MCP search server ru
 
 ## Evaluation
 
-Two evals live in `app/eval/`. The questions (`questions.json`) were written from one specific PDF, which is not included in this repository, so the numbers below can only be reproduced with that document. They show how the system was measured, not how it generalises.
+Two evals live in `app/eval/`, and each runs on two document sets:
 
-**Search eval** (`uv run python -m app.eval.run_eval`): 45 questions, each with the correct page(s). A hit means a correct page is among the top 5 results. MRR is the average of 1 / rank of the first correct result.
+| Set | Document | Questions | Reproducible? |
+|---|---|---|---|
+| Public | [NIST AI Risk Management Framework 1.0](https://doi.org/10.6028/NIST.AI.100-1) (48 pages) | `public_questions.json`: 45 answerable, 5 not in the document | Yes, see below |
+| Private | the author's own chat export | `questions.json`: 45 answerable, 5 not in the document | No, the PDF is not included |
+
+All questions were written from the document text, and every page number was checked against the extracted text. That can favour keyword matching, and 45 questions is small: a difference of one or two questions is noise.
+
+To reproduce the public numbers (PowerShell: use `$env:DOCUMENTS_DIR = "..."` instead of the inline variables):
+
+```bash
+mkdir -p app/eval/public_docs
+curl -L -o app/eval/public_docs/NIST.AI.100-1.pdf https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+
+DOCUMENTS_DIR=app/eval/public_docs DATA_DIR=app/eval/public_data \
+  uv run python -m app.eval.run_eval app/eval/public_questions.json
+```
+
+### Search eval
+
+`uv run python -m app.eval.run_eval [questions.json]`: each question has its correct page(s). A hit means a correct page is among the top 5 results. MRR is the average of 1 / rank of the first correct result. The last row is the search the agent actually uses.
+
+**Public set (NIST, 187 chunks):**
+
+| Method | Correct page first | In top 5 | MRR |
+|---|---|---|---|
+| embeddings | 33/45 | 40/45 | 0.80 |
+| BM25 | 30/45 | 40/45 | 0.76 |
+| hybrid | 37/45 | 43/45 | 0.87 |
+| **hybrid + rerank** | **42/45** | **45/45** | **0.96** |
+
+**Is hybrid worth it?** I split the public questions into 18 exact-term questions (IDs such as `GOVERN 1.7`, an e-mail address, a law number, standard numbers) and 27 questions about meaning, and measured MRR for each:
+
+| Questions | embeddings | BM25 | hybrid |
+|---|---|---|---|
+| 18 exact-term | 0.58 | 0.63 | **0.81** |
+| 27 meaning | **0.94** | 0.85 | 0.91 |
+
+Hybrid wins clearly on exact terms and loses a little on meaning, so I kept it. On the private set hybrid was no better than embeddings alone (see below), which is why I tested again on a second document.
+
+**Reranking.** Retrieving 20 hybrid results and re-scoring them with a cross-encoder improved both sets (the model reads the question and each chunk together, so it can tell apart chunks that merely look similar). Retrieving 10, 20 or 30 candidates gave about the same result, so I kept 20.
+
+**Private set (120-word chunks):**
+
+| Method | Correct page first | In top 5 | MRR |
+|---|---|---|---|
+| embeddings | 23/45 | 36/45 | 0.61 |
+| BM25 | 15/45 | 25/45 | 0.42 |
+| hybrid | 23/45 | 33/45 | 0.60 |
+| **hybrid + rerank** | **26/45** | **37/45** | **0.67** |
+
+**Chunk size** (private set, before reranking) was tuned first:
 
 | Chunking | Method | Correct page first | In top 5 | MRR |
 |---|---|---|---|---|
@@ -121,9 +191,31 @@ Two evals live in `app/eval/`. The questions (`questions.json`) were written fro
 | | BM25 | 15/45 | 25/45 | 0.42 |
 | | hybrid | 23/45 | 33/45 | 0.60 |
 
-What this shows: smaller chunks rank vector search better but hurt keyword search, and with 120-word chunks hybrid search is no better than vector search alone. On 45 questions, a difference of one or two is within noise. Ten to twelve questions are missed by hybrid search in every setting; for example, a one-word fact inside a long list of tools is never matched, because the chunk's meaning is "a list of tools".
+Smaller chunks rank vector search better but hurt keyword search. Eight private questions are still missed after reranking; for example, a one-word fact inside a long list of tools is never matched, because the chunk's meaning is "a list of tools".
 
-**Answer eval** (`uv run python -m app.eval.answer_eval`): runs the full agent and uses an LLM judge to score whether the answer states the expected fact (correct), whether it is supported by the retrieved text (faithful), and whether unanswerable questions are refused. First 17 questions, measured with 200-word chunks (not re-run since the chunk change): **11/15 correct, 15/15 faithful, 2/2 refused**. Caveats: the judge is the same model family as the agent, and a reply of "I don't know" always counts as faithful.
+### Answer eval
+
+`uv run python -m app.eval.answer_eval [questions.json]`: runs the full agent (a fresh agent for each question, so no history leaks between questions) and scores each answer.
+
+- **correct:** an LLM judge checks that the answer states the expected fact.
+- **faithful:** an LLM judge checks that the answer is supported by the retrieved text.
+- **refused:** for questions that are not in the document, the answer must say there is not enough evidence.
+- **cited / cite ok:** checked in code, not by the judge: the answer contains a citation, and every cited page was really returned by the search.
+- **failed:** questions where the agent or judge crashed. They are reported, not dropped from the count.
+
+Results (50 questions per document: 45 answerable, 5 not in the document; a fresh agent for each question, reranking on):
+
+| Document | correct | faithful | refused | has citation | cite ok | failed |
+|---|---|---|---|---|---|---|
+| Public: NIST AI RMF 1.0 | 45/45 | 45/45 | 4/5 | 44/45 | 45/45 | 0/50 |
+| Private: my project notes | 38/43 | 43/43 | 5/5 | 37/43 | 43/43 | 2/50 |
+
+How to read this:
+
+- **Public refusal 4/5:** the fifth answer was "I couldn't find any information...", which is a real refusal, but the script only counts the phrase "find enough evidence". By reading it is 5/5.
+- **Private 38/43:** the scored answers are the 43 that finished. The 5 misses are mostly answers where the agent said it could not find a fact that is in the document. This matches the search misses above, where the fact sits inside a long list chunk.
+- **Private failed 2/50:** one question ran out of agent steps, and one got a 503 (Service Unavailable) from the Gemini API. They are reported, not hidden.
+- **Caveats:** the judge is the same model family as the answerer. "I don't know" counts as faithful, so faithful must be read together with correct. NIST AI RMF is a well-known document, so the model may partly know it; the private set is the harder test. An older run (11/15 correct on 200-word chunks, before memory) is superseded by these numbers.
 
 ## Tests
 
@@ -131,7 +223,7 @@ What this shows: smaller chunks rank vector search better but hurt keyword searc
 uv run pytest
 ```
 
-29 unit tests covering the chunker, cosine similarity, BM25 and the agent loop (tool calls, broken tool arguments, step limit, conversation memory). The agent tests use a fake LLM and a fake MCP client, so they need no network or API key and don't send traces to Langfuse.
+54 unit tests covering the chunker, cosine similarity, BM25, the citation check, the reranking step, the LLM client's error handling and async behaviour, and the agent loop (tool calls, broken tool arguments, step limit, conversation memory). They use a fake LLM, a fake MCP client and a fake reranker, so they need no network, API key or `.env` file (`tests/conftest.py` sets dummy settings), and they don't send traces to Langfuse. GitHub Actions runs them on every push to `main` and on pull requests.
 
 ## Project layout
 
@@ -140,26 +232,29 @@ app/
   api.py            FastAPI app (POST /chat, GET /health)
   main.py           terminal chat
   agents/           ResearchAgent: tool-calling loop and chat history
-  core/             settings (pydantic-settings) and the LLM client wrapper
+  core/             settings (pydantic-settings), the LLM client wrapper, the citation check
   mcp_server/       MCP server exposing search_documents
   mcp_client/       MCP client used by the agent
-  rag/              loader, chunker, BM25, cosine, Qdrant store, hybrid retriever
+  rag/              loader, chunker, BM25, cosine, Qdrant store, hybrid search and reranking
   prompts/          system prompt
-  eval/             search eval, answer eval, questions
+  eval/             search eval, answer eval, question sets (private and public)
 tests/              unit tests
+.github/workflows/   CI: runs the tests
+ui.py               Streamlit chat screen (calls the API)
+docs/               screenshots used in this README
 ```
 
 ## Known limits
 
 - **No authentication.** Every request is treated as one user (`demo`), so all callers share one conversation. Production would validate tokens from an identity provider and key each history by the token's user id.
 - **Memory is in-process.** History is lost when the server restarts and is not shared between workers.
-- **One blocking LLM call at a time.** The chat client is synchronous, so a slow model response blocks other requests. An async client would fix this.
+- **One search at a time.** The chat call is async, but search (embedding the question, the reranker) runs synchronously inside a single MCP server process, so concurrent users queue for it.
 - **Documents are loaded once at startup.** There is no upload endpoint, and text-only PDFs are supported (no OCR).
-- **Small evaluation.** 45 questions written by the author from one document; the answer eval was last run on 17 of them.
+- **Small evaluation.** About 45 questions per document, written by the author from the document text (which can favour keyword matching), on two documents. The LLM judge in the answer eval is the same model family as the agent.
 - **Prompt rules are not a security boundary.** The prompt tells the model to treat document text as untrusted, but there is no separate defence against prompt injection or access control on documents.
 
 ## Possible next steps
 
-Authentication and per-user documents, PDF upload, an async client, a larger and more varied evaluation set (including a second document), re-running the answer eval at the current chunk size, and a CI workflow for the tests.
+Authentication and per-user documents, PDF upload, an async search path, and a larger evaluation set with questions written by people who haven't read the document.
 
 Not done on purpose: a Docker Compose file that also runs the embedding model, and pushing the image to a registry.
