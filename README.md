@@ -78,6 +78,31 @@ curl -X POST http://127.0.0.1:8000/chat \
 
 Only one process can open the local Qdrant folder at a time, so don't run the API, the terminal chat and the evals together.
 
+### Docker
+
+The image contains only the code and its dependencies. Secrets, PDFs and the saved index are mounted when the container starts, so nothing private is baked in (`.dockerignore` excludes `.env`, `app/data` and `app/documents`).
+
+```bash
+docker build -t pdf-research-copilot .
+
+# run from the project root (PowerShell shown; use $(pwd) in bash)
+docker run --rm -p 8000:8000 \
+  -v "$PWD/.env:/code/.env:ro" \
+  -v "$PWD/app/documents:/code/app/documents" \
+  -v "$PWD/app/data:/code/app/data" \
+  -e EMBEDDING_BASE_URL=http://host.docker.internal:<ollama-port>/v1 \
+  pdf-research-copilot
+```
+
+On PowerShell, put the whole `docker run` command on one line (no `\`). Then open `http://127.0.0.1:8000/docs`.
+
+Two things to know when Ollama runs on the host machine:
+
+- **Address.** Inside a container, `127.0.0.1` is the container itself, so `EMBEDDING_BASE_URL` must point at `host.docker.internal` and Ollama's real port (`11434` by default).
+- **Ollama must accept connections from outside `127.0.0.1`.** Set `OLLAMA_HOST=0.0.0.0:<port>` and restart Ollama. This exposes Ollama to your local network, so only do it on a network you trust, and set it back afterwards. In a real deployment the embedding model would be a hosted service or its own container instead.
+
+The `-e` value overrides the one in the mounted `.env`. The MCP search server runs as a child process, and the MCP client passes it a copy of the environment (`env=dict(os.environ)` in `app/mcp_client/client.py`); without that, the child would ignore the override and fall back to `127.0.0.1`.
+
 ## Evaluation
 
 Two evals live in `app/eval/`. The questions (`questions.json`) were written from one specific PDF, which is not included in this repository, so the numbers below can only be reproduced with that document. They show how the system was measured, not how it generalises.
@@ -136,3 +161,5 @@ tests/              unit tests
 ## Possible next steps
 
 Authentication and per-user documents, PDF upload, an async client, a larger and more varied evaluation set (including a second document), re-running the answer eval at the current chunk size, and a CI workflow for the tests.
+
+Not done on purpose: a Docker Compose file that also runs the embedding model, and pushing the image to a registry.
