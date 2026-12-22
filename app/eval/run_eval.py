@@ -35,7 +35,12 @@ def main():
         hit5 = sum(rank is not None for rank in ranks)
         mrr = sum(1 / rank for rank in ranks if rank) / len(ranks)
         print(f"{name:11} hit@1: {hit1}/{len(ranks)}   hit@5: {hit5}/{len(ranks)}   MRR: {mrr:.2f}")
-
+        
+    print("\nHybrid misses:")
+    for item in questions:
+        results = hybrid_search(item["question"], index, client, bm25, TOP_K)
+        if find_rank(results, item["pages"]) is None:
+            print(item["question"], "| want:", item["pages"], "| got:", [r["page"] for r in results])    
 
 if __name__ == "__main__":
     main()
