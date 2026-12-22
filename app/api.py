@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from app.core.llm_client import LLMClient
 from app.mcp_client.client import MCPClient
 from app.agents.research_agent import ResearchAgent
-from langfuse import get_client
+from langfuse import get_client,propagate_attributes
+
 class ChatRequest(BaseModel):
     message: str
 
