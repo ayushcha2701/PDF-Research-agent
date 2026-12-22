@@ -1,11 +1,12 @@
 from pathlib import Path
 from pypdf import PdfReader
+from app.core.config import settings
 
 
-def load_documents(folder_path = "app/documents"):
+def load_documents(folder_path = None):
 
     documents = {}
-    folder = Path(folder_path)
+    folder = Path(folder_path or settings.documents_dir)
 
     for file in folder.glob("*.pdf"):
         

@@ -7,3 +7,6 @@ __pycache__/
 .vscode/
 app/documents/
 app/data/
+
+app/eval/public_docs/
+app/eval/public_data/

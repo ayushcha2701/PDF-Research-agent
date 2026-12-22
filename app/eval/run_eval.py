@@ -1,7 +1,8 @@
 import json
+import sys
 
 from app.core.llm_client import LLMClient
-from app.rag.retriever import build_search_engine, semantic_search, keyword_search, hybrid_search
+from app.rag.retriever import build_search_engine, semantic_search, keyword_search, hybrid_search, rerank_search
 
 TOP_K = 5
 
@@ -15,7 +16,8 @@ def find_rank(results, expected_pages):
 
 
 def main():
-    with open("app/eval/questions.json", encoding="utf-8") as file:
+    questions_file = sys.argv[1] if len(sys.argv) > 1 else "app/eval/questions.json"
+    with open(questions_file, encoding="utf-8") as file:
         questions = json.load(file)
     questions = [q for q in questions if q["pages"]]
 
@@ -26,6 +28,7 @@ def main():
         "embeddings": lambda q: semantic_search(q, index, client, TOP_K),
         "bm25":       lambda q: keyword_search(q, index, bm25, TOP_K),
         "hybrid":     lambda q: hybrid_search(q, index, client, bm25, TOP_K),
+        "hybrid+rerank": lambda q: rerank_search(q, index, client, bm25, TOP_K),
     }
 
     print(f"{len(questions)} questions")
@@ -34,11 +37,11 @@ def main():
         hit1 = sum(rank == 1 for rank in ranks)
         hit5 = sum(rank is not None for rank in ranks)
         mrr = sum(1 / rank for rank in ranks if rank) / len(ranks)
-        print(f"{name:11} hit@1: {hit1}/{len(ranks)}   hit@5: {hit5}/{len(ranks)}   MRR: {mrr:.2f}")
+        print(f"{name:14} hit@1: {hit1}/{len(ranks)}   hit@5: {hit5}/{len(ranks)}   MRR: {mrr:.2f}")
         
-    print("\nHybrid misses:")
+    print("\nMisses with hybrid+rerank (the search the agent uses):")
     for item in questions:
-        results = hybrid_search(item["question"], index, client, bm25, TOP_K)
+        results = rerank_search(item["question"], index, client, bm25, TOP_K)
         if find_rank(results, item["pages"]) is None:
             print(item["question"], "| want:", item["pages"], "| got:", [r["page"] for r in results])    
 
