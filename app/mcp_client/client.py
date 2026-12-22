@@ -1,3 +1,4 @@
+import os
 import asyncio
 import sys
 from contextlib import AsyncExitStack
@@ -17,6 +18,7 @@ class MCPClient:
         params = StdioServerParameters(
                 command=sys.executable,
                 args=["-m", "app.mcp_server.server"],
+                env=dict(os.environ),
             )
 
         read, write = await self.stack.enter_async_context(stdio_client(params))
