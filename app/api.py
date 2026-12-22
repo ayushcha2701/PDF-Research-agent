@@ -5,12 +5,15 @@ from app.core.llm_client import LLMClient
 from app.mcp_client.client import MCPClient
 from app.agents.research_agent import ResearchAgent
 from langfuse import get_client,propagate_attributes
+from app.core.citations import find_unsupported_citations
 
 class ChatRequest(BaseModel):
     message: str
 
 class ChatResponse(BaseModel):
     answer:str
+    # citations in the answer that the search tool never returned
+    unsupported_citations: list[str] = []
 
 @asynccontextmanager
 async def lifespan(app):
@@ -42,4 +45,5 @@ async def chat(request: ChatRequest) -> ChatResponse:
     except RuntimeError as error: 
         raise HTTPException(status_code=503, detail=str(error))
     answer = (response.choices[0].message.content or "").strip()
-    return ChatResponse(answer= answer)
+    unsupported = find_unsupported_citations(answer, agents[user_id].retrieved)
+    return ChatResponse(answer=answer, unsupported_citations=unsupported)
