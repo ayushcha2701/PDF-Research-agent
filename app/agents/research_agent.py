@@ -6,6 +6,8 @@ from openai.types.chat import ChatCompletion
 from app.mcp_client.client import MCPClient
 from app.core.config import settings
 import json
+from langfuse import observe
+
 
 def to_model_tool(tool) -> dict:
         return {
@@ -25,6 +27,7 @@ class ResearchAgent:
         self.history = []
 
 
+    @observe(name="agent-run")
     async def run(self, user_msg: str) -> tuple[ChatCompletion, list[str]]:
 
         mcp_tool = await self.mcp_client.discover_tools()

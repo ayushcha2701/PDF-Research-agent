@@ -4,7 +4,7 @@
 # we create a centralized LLM client.
 
 
-from openai import OpenAI
+from langfuse.openai import OpenAI
 from app.core.config import settings
 from openai.types.chat import ChatCompletion
 from openai import APIConnectionError
@@ -13,6 +13,7 @@ from openai import AuthenticationError
 from openai import NotFoundError
 from openai import RateLimitError
 from openai import OpenAIError
+
 class LLMClient:
 
     def __init__(self):

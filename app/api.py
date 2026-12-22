@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from app.core.llm_client import LLMClient
 from app.mcp_client.client import MCPClient
 from app.agents.research_agent import ResearchAgent
-
+from langfuse import get_client
 class ChatRequest(BaseModel):
     message: str
 
@@ -19,6 +19,7 @@ async def lifespan(app):
     app.state.agents ={}
     yield
     await app.state.mcp.disconnect()
+    get_client().flush()
 
 
 
@@ -35,7 +36,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
     if user_id not in agents:
         agents[user_id] = ResearchAgent(app.state.llm, app.state.mcp)
     try:
-         response, _ = await agents[user_id].run(request.message)
+         with propagate_attributes(user_id=user_id, session_id=user_id):
+            response, _ = await agents[user_id].run(request.message)
     except RuntimeError as error: 
         raise HTTPException(status_code=503, detail=str(error))
     answer = (response.choices[0].message.content or "").strip()
