@@ -1,6 +1,6 @@
 from mcp.server.fastmcp import FastMCP  
 from app.core.llm_client import LLMClient
-from app.rag.retriever import build_search_engine, hybrid_search
+from app.rag.retriever import build_search_engine, rerank_search
 
 mcp = FastMCP("research-tool")
 client  = LLMClient()
@@ -12,7 +12,7 @@ def search_documents(query: str) -> str:
     """Search the user's PDF documents and return the most relevant passages,
     each labelled with its source file and page number."""
 
-    result = hybrid_search(query, index, client, bm25)
+    result = rerank_search(query, index, client, bm25)
 
     if not result:
         return "No matching passages found."

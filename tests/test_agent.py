@@ -24,7 +24,7 @@ class FakeLLM:
         self.calls = 0
         self.last_messages = None
 
-    def chat(self, messages, tools=None):
+    async def chat(self, messages, tools=None):
         self.calls += 1
         self.last_messages = list(messages)
         if len(self.responses) > 1:
@@ -150,3 +150,11 @@ def test_empty_answer_is_saved_as_empty_text():
     agent = ResearchAgent(llm, FakeMCP())
     asyncio.run(agent.run("Q1"))
     assert agent.history[-1] == {"role": "assistant", "content": ""}
+
+
+def test_agent_remembers_which_pages_the_search_returned():
+    llm = FakeLLM([make_response(tool_calls=[make_call()]), make_response(content="done")])
+    mcp = FakeMCP(result="[a.pdf, p. 3]\nsome text\n\n[a.pdf, p. 5]\nmore\n\n")
+    agent = ResearchAgent(llm, mcp)
+    asyncio.run(agent.run("Q1"))
+    assert agent.retrieved == {("a.pdf", 3), ("a.pdf", 5)}

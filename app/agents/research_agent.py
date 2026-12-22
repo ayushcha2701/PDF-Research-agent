@@ -7,6 +7,7 @@ from app.mcp_client.client import MCPClient
 from app.core.config import settings
 import json
 from langfuse import observe
+from app.core.citations import retrieved_sources
 
 
 def to_model_tool(tool) -> dict:
@@ -25,6 +26,8 @@ class ResearchAgent:
         self.llm_client  =llm_client
         self.mcp_client = mcp_client
         self.history = []
+        # (file, page) pairs the search tool has returned in this conversation
+        self.retrieved = set()
 
 
     @observe(name="agent-run")
@@ -45,7 +48,7 @@ class ResearchAgent:
         tool_results =[]
 
         for steps in range(settings.max_agent_steps):
-            response = self.llm_client.chat(messages, tools)
+            response = await self.llm_client.chat(messages, tools)
             message = response.choices[0].message
             content = response.choices[0].message.content 
 
@@ -53,6 +56,7 @@ class ResearchAgent:
                 self.history.append({"role" : "user",  "content" : user_msg})
                 self.history.append({"role" : "assistant",  "content" : content or ""})
                 self.history = self.history[-20:]
+                self.retrieved |= retrieved_sources(tool_results)
 
                 return response, tool_results
 

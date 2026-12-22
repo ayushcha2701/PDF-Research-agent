@@ -1,4 +1,5 @@
 from app.core.llm_client import LLMClient
+from app.core.config import settings
 from app.rag.similarity import cosine_similarity
 from app.rag.keyword import BM25
 from app.rag.loader import load_documents
@@ -9,7 +10,7 @@ from app.rag.vector_store import VectorStore
 import json
 
 
-folder_path = Path("app/data/index.json")
+folder_path = Path(settings.data_dir) / "index.json"
 vector_store = None
 
 def build_index(chunks : list[dict], client: LLMClient) -> list[dict]:
@@ -84,6 +85,35 @@ def hybrid_search(query: str, index: list[dict], client : LLMClient,
                 reverse = True)
 
     return result[:top_k]
+
+
+_reranker = None
+
+
+def get_reranker():
+    """Load the cross-encoder once, the first time it is needed (the model downloads on first use)."""
+    global _reranker
+    if _reranker is None:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+        _reranker = TextCrossEncoder(model_name=settings.rerank_model)
+    return _reranker
+
+
+def rerank_search(query: str, index: list[dict], client: LLMClient, bm25: BM25,
+                  top_k: int = 5, candidates: int | None = None) -> list[dict]:
+    """Hybrid search for `candidates` chunks, then a cross-encoder re-scores each (question, chunk)
+    pair together and the best `top_k` are returned. `score` is the cross-encoder score."""
+    candidates = settings.rerank_candidates if candidates is None else candidates
+    if candidates <= 0:
+        return hybrid_search(query, index, client, bm25, top_k)
+
+    found = hybrid_search(query, index, client, bm25, max(candidates, top_k))
+    if len(found) <= 1:
+        return found[:top_k]
+
+    scores = list(get_reranker().rerank(query, [item["text"] for item in found]))
+    order = sorted(range(len(found)), key=lambda i: scores[i], reverse=True)
+    return [{**found[i], "score": float(scores[i])} for i in order[:top_k]]
 
 
 def build_search_engine(client: LLMClient) -> tuple[list[dict], BM25]:

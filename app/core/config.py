@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     max_agent_steps: int
     api_key: str
     embedding_model: str
+    documents_dir: str = "app/documents"
+    data_dir: str = "app/data"
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    # how many hybrid results the reranker re-scores; 0 turns reranking off
+    rerank_candidates: int = 20
     model_config = SettingsConfigDict(
         env_file = ".env",
         env_file_encoding="utf-8"
