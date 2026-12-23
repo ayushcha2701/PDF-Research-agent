@@ -10,7 +10,7 @@ Built as a hands-on project to learn the parts of a production LLM application: 
 
 ```
                     ┌─────────────────────────────────────────────┐
- user ── HTTP ───►  │ FastAPI  POST /chat   (one agent per user)  │
+ user ── HTTP ───►  │ FastAPI  /login, /chat (one agent per user) │
  or terminal        └───────────────┬─────────────────────────────┘
                                     ▼
                          ┌─────────────────────┐        ┌────────────┐
@@ -39,6 +39,7 @@ Built as a hands-on project to learn the parts of a production LLM application: 
 - **Answers:** the system prompt requires citations in the form `[file.pdf, p. 7]` and an explicit "couldn't find enough evidence" reply when the excerpts don't answer the question.
 - **Citation check:** code (not the model) compares every citation in an answer with the passages the search tool actually returned. The API reports any other citation in `unsupported_citations`, and the UI shows a warning.
 - **Async chat call:** the chat model is called with an async client, so one slow model response does not block other requests.
+- **Authentication:** users sign up and log in (`POST /register`, `POST /login`). Passwords are stored only as argon2 hashes in a small SQLite file (`app/data/user.db`). Login returns a signed JWT (60 minutes), and `/chat` requires it. The username inside the token is the user id, so every user gets their own agent, conversation memory and Langfuse traces.
 
 ## Setup
 
@@ -65,8 +66,9 @@ Put your PDFs in `app/documents/` (this folder is git-ignored). Create a `.env` 
 | `EMBEDDING_BASE_URL` | Ollama's OpenAI-compatible URL | `http://127.0.0.1:11434/v1` |
 | `EMBEDDING_MODEL` | embedding model | `nomic-embed-text` |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | tracing (all three are currently required) | |
+| `JWT_SECRET` | key that signs login tokens; make one with `uv run python -c "import secrets; print(secrets.token_hex(32))"` and keep it secret (in production, load it from a secret manager) | |
 
-The first start embeds every chunk (a few minutes on a laptop) and saves `app/data/index.json` and a local Qdrant folder `app/data/qdrant`. **If you change the chunker settings or add, remove or replace a PDF, delete both and restart**, or the old index is reused. To keep several document sets apart, point `DOCUMENTS_DIR` and `DATA_DIR` (optional settings, default `app/documents` and `app/data`; `RERANK_MODEL` and `RERANK_CANDIDATES` are optional too) at other folders.
+The first start embeds every chunk (a few minutes on a laptop) and saves `app/data/index.json` and a local Qdrant folder `app/data/qdrant`. **If you change the chunker settings or add, remove or replace a PDF, delete those two (not the whole `app/data` folder, which also holds `user.db` with your users) and restart**, or the old index is reused. To keep several document sets apart, point `DOCUMENTS_DIR` and `DATA_DIR` (optional settings, default `app/documents` and `app/data`; `RERANK_MODEL` and `RERANK_CANDIDATES` are optional too) at other folders.
 
 ## Run
 
@@ -78,11 +80,24 @@ uv run python -m app.main
 uv run uvicorn app.api:app
 ```
 
+`/chat` needs a login token. Create a user, log in, and send the token:
+
 ```bash
+curl -X POST http://127.0.0.1:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "alice", "password": "a-long-password"}'
+
+curl -X POST http://127.0.0.1:8000/login \
+  -d "username=alice&password=a-long-password"
+# -> {"access_token": "<token>", "token_type": "bearer"}
+
 curl -X POST http://127.0.0.1:8000/chat \
+  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"message": "What does the document say about evaluation?"}'
 ```
+
+On the `/docs` page, the **Authorize** button does the login for you.
 
 Only one process can open the local Qdrant folder at a time, so don't run the API, the terminal chat and the evals together.
 
@@ -96,7 +111,7 @@ uv run streamlit run ui.py
 
 ![Chat UI answering a question with a page citation](docs/ui.png)
 
-The UI shows a readable error if the API is not running or returns an error. The conversation history is kept by the API, not by the browser.
+The page opens on **Log in** and **Sign up** tabs and shows the chat only after a successful login (**Log out** is in the sidebar). If the token expires, the next question shows "Your session expired" and the login screen returns. The UI shows a readable error if the API is not running or returns an error. The conversation history is kept by the API, not by the browser.
 
 ### Docker
 
@@ -223,16 +238,16 @@ How to read this:
 uv run pytest
 ```
 
-54 unit tests covering the chunker, cosine similarity, BM25, the citation check, the reranking step, the LLM client's error handling and async behaviour, and the agent loop (tool calls, broken tool arguments, step limit, conversation memory). They use a fake LLM, a fake MCP client and a fake reranker, so they need no network, API key or `.env` file (`tests/conftest.py` sets dummy settings), and they don't send traces to Langfuse. GitHub Actions runs them on every push to `main` and on pull requests.
+82 unit tests covering the chunker, cosine similarity, BM25, the citation check, the reranking step, the LLM client's error handling and async behaviour, the agent loop (tool calls, broken tool arguments, step limit, conversation memory), and authentication (password hashing, tokens, the user table, and the register, login and locked-chat endpoints). They use a fake LLM, a fake MCP client and a fake reranker, so they need no network, API key or `.env` file (`tests/conftest.py` sets dummy settings), and they don't send traces to Langfuse. GitHub Actions runs them on every push to `main` and on pull requests.
 
 ## Project layout
 
 ```
 app/
-  api.py            FastAPI app (POST /chat, GET /health)
+  api.py            FastAPI app (POST /register, POST /login, POST /chat, GET /health)
   main.py           terminal chat
   agents/           ResearchAgent: tool-calling loop and chat history
-  core/             settings (pydantic-settings), the LLM client wrapper, the citation check
+  core/             settings (pydantic-settings), the LLM client wrapper, the citation check, password hashing and tokens (security.py), the user table (user.py)
   mcp_server/       MCP server exposing search_documents
   mcp_client/       MCP client used by the agent
   rag/              loader, chunker, BM25, cosine, Qdrant store, hybrid search and reranking
@@ -246,8 +261,10 @@ docs/               screenshots used in this README
 
 ## Known limits
 
-- **No authentication.** Every request is treated as one user (`demo`), so all callers share one conversation. Production would validate tokens from an identity provider and key each history by the token's user id.
-- **Memory is in-process.** History is lost when the server restarts and is not shared between workers.
+- **Basic authentication only.** Anyone who can reach the API can create an account (no email check, no admin approval). There is no password reset, no refresh token or logout on the server (a token works until it expires after 60 minutes), and no rate limiting on login. The signing secret comes from `.env`; production would load it from a secret manager and could use an identity provider instead of storing passwords.
+- **Users share the documents.** Login controls who can ask questions, but every user searches the same PDFs. Per-user documents would need upload and a separate index per user.
+- **Logout only clears the page.** The server keeps a user's conversation memory until it restarts, so after logging back in the screen is empty but the agent still remembers.
+- **Memory is in-process.** History is lost when the server restarts and is not shared between workers. Users are stored in a single SQLite file, which suits one server and a few users.
 - **One search at a time.** The chat call is async, but search (embedding the question, the reranker) runs synchronously inside a single MCP server process, so concurrent users queue for it.
 - **Documents are loaded once at startup.** There is no upload endpoint, and text-only PDFs are supported (no OCR).
 - **Small evaluation.** About 45 questions per document, written by the author from the document text (which can favour keyword matching), on two documents. The LLM judge in the answer eval is the same model family as the agent.
@@ -255,6 +272,6 @@ docs/               screenshots used in this README
 
 ## Possible next steps
 
-Authentication and per-user documents, PDF upload, an async search path, and a larger evaluation set with questions written by people who haven't read the document.
+Per-user documents, PDF upload, password reset and login rate limiting, an async search path, and a larger evaluation set with questions written by people who haven't read the document.
 
 Not done on purpose: a Docker Compose file that also runs the embedding model, and pushing the image to a registry.

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     langfuse_public_key: str
     langfuse_secret_key: str
     langfuse_base_url: str
+    jwt_secret: str
 
 
 settings = Settings()
