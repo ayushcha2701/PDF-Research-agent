@@ -20,6 +20,7 @@ DUMMY_SETTINGS = {
     "LANGFUSE_PUBLIC_KEY": "pk-test",
     "LANGFUSE_SECRET_KEY": "sk-test",
     "LANGFUSE_BASE_URL": "http://127.0.0.1:1",
+    "JWT_SECRET": "test-secret-for-unit-tests-0123456789abcdef",
 }
 for name, value in DUMMY_SETTINGS.items():
     os.environ.setdefault(name, value)
